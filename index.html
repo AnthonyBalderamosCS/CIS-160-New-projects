@@ -67,7 +67,7 @@ main{position:relative;z-index:1}
 <b>2. Preview</b>
 <div class="row" style="margin:8px 0">
 <button id="pickTest" disabled>Upload audio</button>
-<button id="recTest" hidden disabled></button>
+<button id="recTest" disabled>● Record 10s</button>
 <input type="file" id="testFile" accept="audio/*" hidden>
 </div>
 <audio id="player" controls hidden></audio>
@@ -114,12 +114,13 @@ function addClass(name){classes.push({id:++uid,name:name||'Genre '+(classes.leng
 function render(){const el=$('classes');el.innerHTML='';
 classes.forEach(c=>{const d=document.createElement('div');d.className='card';
 d.innerHTML=`<div class="row"><input class="name" value="" aria-label="Genre name"><span class="mute">${c.samples.length} sample${c.samples.length==1?'':'s'}</span><button class="x" title="Delete genre">✕</button></div>
-<div class="row" style="margin-top:8px"><button class="up">Upload audio</button><input type="file" accept="audio/*" multiple hidden></div>
+<div class="row" style="margin-top:8px"><button class="up">Upload audio</button><button class="rec">● Record 10s</button><input type="file" accept="audio/*" multiple hidden></div>
 <div class="err"></div><div class="samples"></div>`;
 const inp=d.querySelector('input.name');inp.value=c.name;inp.oninput=()=>{c.name=inp.value;touch()};
 d.querySelector('.x').onclick=()=>{classes=classes.filter(k=>k!==c);render()};
 const file=d.querySelector('input[type=file]'),err=d.querySelector('.err');
 d.querySelector('.up').onclick=()=>file.click();
+d.querySelector('.rec').onclick=async e=>{try{await add(await record(e.target),'Recording '+(c.samples.length+1))}catch(x){err.textContent='Microphone not available here. Use Upload instead.'}};
 const add=async(blob,name)=>{try{err.textContent='';const f=await toFeatures(blob);if(!f.segs.length)throw 0;c.samples.push({k:newKey(),name,dur:f.dur,segs:f.segs});render()}catch(e){err.textContent='Could not read '+name+'. Try an mp3, wav, m4a or ogg file.'}};
 file.onchange=async()=>{for(const f of file.files)await add(f,f.name);file.value=''};
 const sl=d.querySelector('.samples');c.samples.forEach((s,i)=>{const r=document.createElement('div');r.className='s';
