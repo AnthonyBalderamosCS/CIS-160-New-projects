@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Music Genre Trainer</title>
+<style>
+:root{--bg:#f6f7fb;--card:#fff;--ink:#1d2433;--mute:#6b7490;--line:#dde1ee;--acc:#5b5bf0;--acc2:#e8e8ff;--ok:#1a9e6b;--bad:#d64545;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12141c;--card:#1c2030;--ink:#e8ebf5;--mute:#9099b5;--line:#2c3248;--acc:#8b8bff;--acc2:#2a2d52;--ok:#3ecf94;--bad:#ff7070;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12141c;--card:#1c2030;--ink:#e8ebf5;--mute:#9099b5;--line:#2c3248;--acc:#8b8bff;--acc2:#2a2d52;--ok:#3ecf94;--bad:#ff7070;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:24px;margin:0 0 4px}p.sub{color:var(--mute);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:16px;align-items:start}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input.name{flex:1;min-width:120px;font:600 16px system-ui,sans-serif;color:var(--ink);background:transparent;border:1px solid transparent;border-radius:8px;padding:6px 8px}
+input.name:hover,input.name:focus{border-color:var(--line);outline:none}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+button.x{border:none;padding:2px 8px;color:var(--mute)}
+.samples{margin-top:10px;display:flex;flex-direction:column;gap:4px;max-height:180px;overflow-y:auto}
+.s{display:flex;justify-content:space-between;align-items:center;background:var(--acc2);border-radius:8px;padding:4px 10px;font-size:13px}
+.s span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mute{color:var(--mute);font-size:13px}
+.bar{height:22px;background:var(--acc2);border-radius:8px;overflow:hidden;position:relative;margin:4px 0 10px}
+.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .3s}
+.bar b{position:absolute;left:8px;top:1px;font-size:13px}
+.res{font-size:20px;font-weight:700;margin:6px 0 10px}
+.prog{height:8px;background:var(--acc2);border-radius:6px;overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;width:0;background:var(--ok)}
+.err{color:var(--bad);font-size:13px}
+audio{width:100%;margin-top:8px}
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;color:var(--acc);opacity:.14}
+#bg svg{position:absolute}
+main{position:relative;z-index:1}
+</style>
+</head>
+<body>
+<main>
+<h1>Music Genre Trainer</h1>
+<p class="sub">Add genres, drop in audio samples (the first 10 seconds of each is used), train, then test with new audio. Everything runs in your browser.</p>
+<div class="grid">
+<section>
+<div id="classes"></div>
+<button id="addClass">+ Add a genre</button>
+</section>
+<aside>
+<div class="card">
+<b>Project</b>
+<p class="mute" style="margin:4px 0 10px">Your genres, samples and trained model save automatically to this page and come back when you reopen it. You can also export or import a file.</p>
+<div class="row"><button id="save">Save project</button><button id="load">Load project</button><input type="file" id="projFile" accept=".json,application/json" hidden></div>
+<div class="mute" id="dbstat" style="margin-top:6px"></div>
+<div class="mute" id="pstat" style="margin-top:6px"></div>
+</div>
+<div class="card">
+<b>1. Train</b>
+<p class="mute" style="margin:4px 0 10px">Needs at least 2 genres with samples.</p>
+<button class="pri" id="train">Train model</button>
+<div class="prog"><i id="pbar"></i></div>
+<div class="mute" id="tstat" style="margin-top:6px"></div>
+</div>
+<div class="card">
+<b>2. Preview</b>
+<div class="row" style="margin:8px 0">
+<button id="pickTest" disabled>Upload audio</button>
+<button id="recTest" hidden disabled></button>
+<input type="file" id="testFile" accept="audio/*" hidden>
+</div>
+<audio id="player" controls hidden></audio>
+<div class="res" id="top"></div>
+<div id="bars" class="mute">Train a model to enable testing.</div>
+<div class="err" id="terr"></div>
+</div>
+</aside>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script>
+const SR=16000,N=512,H=256,M=40,MAXS=10,WIN=188,HOP=94;
+const hann=Float32Array.from({length:N},(_,i)=>0.5-0.5*Math.cos(2*Math.PI*i/(N-1)));
+const mel=f=>2595*Math.log10(1+f/700),imel=m=>700*(10**(m/2595)-1);
+const FB=(()=>{const p=Array.from({length:M+2},(_,i)=>imel(mel(0)+(mel(SR/2)-mel(0))*i/(M+1)));const b=p.map(f=>Math.floor((N+1)*f/SR));const F=[];
+for(let m=1;m<=M;m++){const r=new Float32Array(N/2+1);for(let k=b[m-1];k<b[m];k++)r[k]=(k-b[m-1])/Math.max(1,b[m]-b[m-1]);for(let k=b[m];k<b[m+1];k++)r[k]=(b[m+1]-k)/Math.max(1,b[m+1]-b[m]);F.push(r)}return F})();
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const u=i+j,v=u+len/2,xr=re[v]*cr-im[v]*ci,xi=re[v]*ci+im[v]*cr;re[v]=re[u]-xr;im[v]=im[u]-xi;re[u]+=xr;im[u]+=xi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+function logmel(x){const out=[],re=new Float32Array(N),im=new Float32Array(N);
+for(let p=0;p+N<=x.length;p+=H){for(let i=0;i<N;i++){re[i]=x[p+i]*hann[i];im[i]=0}fft(re,im);
+const pw=new Float32Array(N/2+1);for(let k=0;k<=N/2;k++)pw[k]=re[k]*re[k]+im[k]*im[k];
+const f=new Float32Array(M);for(let m=0;m<M;m++){let s=0;const r=FB[m];for(let k=0;k<=N/2;k++)s+=r[k]*pw[k];f[m]=Math.log(s+1e-8)}out.push(f)}return out}
+function segFeatures(x){const fr=logmel(x);if(!fr.length)return[];const segs=[];
+const starts=[];if(fr.length<=WIN)starts.push(0);else for(let s=0;s+WIN<=fr.length;s+=HOP)starts.push(s);
+for(const s of starts){const w=fr.slice(s,s+WIN),n=w.length,v=new Float32Array(2*M);
+for(let m=0;m<M;m++){let mu=0;for(const f of w)mu+=f[m];mu/=n;let sd=0;for(const f of w)sd+=(f[m]-mu)**2;v[m]=mu;v[M+m]=Math.sqrt(sd/n)}segs.push(v)}return segs}
+let actx;
+async function decode(blob){actx=actx||new (window.AudioContext||window.webkitAudioContext)({sampleRate:SR});
+const buf=await actx.decodeAudioData(await blob.arrayBuffer());const len=Math.min(buf.length,MAXS*buf.sampleRate);
+const mono=new Float32Array(len);for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let i=0;i<len;i++)mono[i]+=d[i]/buf.numberOfChannels}
+return{x:mono,dur:len/buf.sampleRate}}
+async function toFeatures(blob){const{x,dur}=await decode(blob);return{dur,segs:segFeatures(x)}}
+function record(btn){return navigator.mediaDevices.getUserMedia({audio:true}).then(st=>new Promise(res=>{
+const mr=new MediaRecorder(st),ch=[];let t=MAXS;const label=btn.textContent;btn.disabled=true;btn.textContent='Recording '+t+'s';
+const iv=setInterval(()=>{btn.textContent='Recording '+(--t)+'s'},1000);
+mr.ondataavailable=e=>ch.push(e.data);
+mr.onstop=()=>{clearInterval(iv);st.getTracks().forEach(x=>x.stop());btn.disabled=false;btn.textContent=label;res(new Blob(ch,{type:mr.mimeType}))};
+mr.start();setTimeout(()=>mr.state!=='inactive'&&mr.stop(),MAXS*1000)}))}
+
+let classes=[],uid=0,model=null,norm=null,labels=[];
+const $=id=>document.getElementById(id);
+function addClass(name){classes.push({id:++uid,name:name||'Genre '+(classes.length+1),samples:[]});render()}
+function render(){const el=$('classes');el.innerHTML='';
+classes.forEach(c=>{const d=document.createElement('div');d.className='card';
+d.innerHTML=`<div class="row"><input class="name" value="" aria-label="Genre name"><span class="mute">${c.samples.length} sample${c.samples.length==1?'':'s'}</span><button class="x" title="Delete genre">✕</button></div>
+<div class="row" style="margin-top:8px"><button class="up">Upload audio</button><input type="file" accept="audio/*" multiple hidden></div>
+<div class="err"></div><div class="samples"></div>`;
+const inp=d.querySelector('input.name');inp.value=c.name;inp.oninput=()=>{c.name=inp.value;touch()};
+d.querySelector('.x').onclick=()=>{classes=classes.filter(k=>k!==c);render()};
+const file=d.querySelector('input[type=file]'),err=d.querySelector('.err');
+d.querySelector('.up').onclick=()=>file.click();
+const add=async(blob,name)=>{try{err.textContent='';const f=await toFeatures(blob);if(!f.segs.length)throw 0;c.samples.push({k:newKey(),name,dur:f.dur,segs:f.segs});render()}catch(e){err.textContent='Could not read '+name+'. Try an mp3, wav, m4a or ogg file.'}};
+file.onchange=async()=>{for(const f of file.files)await add(f,f.name);file.value=''};
+const sl=d.querySelector('.samples');c.samples.forEach((s,i)=>{const r=document.createElement('div');r.className='s';
+r.innerHTML=`<span></span><span class="mute">${s.dur.toFixed(1)}s <button class="x">✕</button></span>`;r.firstChild.textContent=s.name;
+r.querySelector('button').onclick=()=>{c.samples.splice(i,1);render()};sl.appendChild(r)});
+el.appendChild(d)});touch()}
+function buildModel(n){const m=tf.sequential({layers:[tf.layers.dense({inputShape:[2*M],units:64,activation:'relu'}),tf.layers.dropout({rate:0.3}),tf.layers.dense({units:32,activation:'relu'}),tf.layers.dense({units:n,activation:'softmax'})]});m.compile({optimizer:tf.train.adam(0.003),loss:'categoricalCrossentropy',metrics:['accuracy']});return m}
+$('addClass').onclick=()=>addClass();
+
+const r5=v=>Array.from(v,x=>+x.toPrecision(5));
+let dl=null;
+(async()=>{try{dl=window.claude?await claude.use('downloads'):null}catch(e){dl=null}if(!dl)$('save').disabled=true,$('pstat').textContent='Saving to a file is not available in this view. Loading still works.'})();
+$('save').onclick=async()=>{const st=$('pstat');
+if(!dl){st.textContent='Saving is not available in this view.';return}
+if(!classes.some(c=>c.samples.length)){st.textContent='Add some samples first.';return}
+const proj={v:1,classes:classes.map(c=>({name:c.name,samples:c.samples.map(s=>({name:s.name,dur:s.dur,segs:s.segs.map(r5)}))})),model:null};
+if(model&&norm)proj.model={labels,mu:r5(norm.mu),sd:r5(norm.sd),weights:model.getWeights().map(w=>({shape:w.shape,data:r5(w.dataSync())}))};
+try{await dl.save({filename:'music-genre-project.json',data:JSON.stringify(proj)});st.textContent=proj.model?'Saved samples and trained model.':'Saved samples only. Train first to include the model.'}catch(e){st.textContent=e&&e.code==='declined'?'Save cancelled.':'Could not save the file.'}};
+$('load').onclick=()=>$('projFile').click();
+$('projFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const st=$('pstat');
+try{const p=JSON.parse(await f.text());if(!p||!Array.isArray(p.classes))throw 0;
+const nc=p.classes.map(c=>({id:++uid,name:String(c.name),samples:c.samples.map(s=>({k:newKey(),name:String(s.name),dur:+s.dur,segs:s.segs.map(r=>Float32Array.from(r))}))}));
+if(model){model.dispose();model=null}
+if(p.model){const m=buildModel(p.model.labels.length);m.setWeights(p.model.weights.map(w=>tf.tensor(w.data,w.shape)));model=m;norm={mu:Float32Array.from(p.model.mu),sd:Float32Array.from(p.model.sd)};labels=p.model.labels;
+$('pickTest').disabled=false;$('recTest').disabled=false;$('bars').textContent='Model loaded. Upload or record audio to classify.';$('tstat').textContent='Loaded trained model.';saveModel();$('pbar').style.width='100%'}
+else{$('pickTest').disabled=true;$('recTest').disabled=true;$('bars').textContent='Train a model to enable testing.';$('tstat').textContent='';$('pbar').style.width='0'}
+classes=nc;render();
+st.textContent='Loaded '+classes.length+' genres'+(p.model?' and the trained model.':'. Train to build the model.')}
+catch(x){st.textContent='That file is not a valid project.'}};
+
+$('train').onclick=async()=>{
+const use=classes.filter(c=>c.samples.length);const st=$('tstat');
+if(use.length<2){st.textContent='Add samples to at least 2 genres first.';return}
+$('train').disabled=true;st.textContent='Preparing data…';await tf.nextFrame();
+const X=[],Y=[];use.forEach((c,ci)=>c.samples.forEach(s=>s.segs.forEach(v=>{X.push(v);Y.push(ci)})));
+const D=2*M,mu=new Float32Array(D),sd=new Float32Array(D);
+X.forEach(v=>v.forEach((a,i)=>mu[i]+=a/X.length));X.forEach(v=>v.forEach((a,i)=>sd[i]+=(a-mu[i])**2/X.length));for(let i=0;i<D;i++)sd[i]=Math.sqrt(sd[i])+1e-6;
+const xs=tf.tensor2d(X.map(v=>Array.from(v,(a,i)=>(a-mu[i])/sd[i]))),ys=tf.oneHot(tf.tensor1d(Y,'int32'),use.length);
+if(model)model.dispose();
+model=buildModel(use.length);
+const E=80;
+await model.fit(xs,ys,{epochs:E,batchSize:16,shuffle:true,callbacks:{onEpochEnd:async(e,l)=>{$('pbar').style.width=((e+1)/E*100)+'%';st.textContent='Epoch '+(e+1)+'/'+E+' · accuracy '+Math.round((l.acc||0)*100)+'%';await tf.nextFrame()}}});
+xs.dispose();ys.dispose();norm={mu,sd};labels=use.map(c=>c.name);
+st.textContent='Done. Trained on '+X.length+' audio windows from '+use.length+' genres.';saveModel();
+$('train').disabled=false;$('pickTest').disabled=false;$('recTest').disabled=false;$('bars').textContent='Upload or record audio to classify.'};
+
+async function classify(blob){$('terr').textContent='';
+try{const p=$('player');p.src=URL.createObjectURL(blob);p.hidden=false;
+const{segs}=await toFeatures(blob);if(!segs.length)throw 0;
+const t=tf.tidy(()=>{const x=tf.tensor2d(segs.map(v=>Array.from(v,(a,i)=>(a-norm.mu[i])/norm.sd[i])));return model.predict(x).mean(0)});
+const pr=Array.from(await t.data());t.dispose();
+const order=pr.map((q,i)=>[q,i]).sort((a,b)=>b[0]-a[0]);
+$('top').textContent=labels[order[0][1]]+' ('+Math.round(order[0][0]*100)+'%)';
+$('bars').innerHTML='';order.forEach(([q,i])=>{const r=document.createElement('div');r.className='bar';r.innerHTML='<i></i><b></b>';r.querySelector('b').textContent=labels[i]+' '+Math.round(q*100)+'%';$('bars').appendChild(r);requestAnimationFrame(()=>r.firstChild.style.width=(q*100)+'%')})
+}catch(e){$('terr').textContent='Could not read that audio.'}}
+$('pickTest').onclick=()=>$('testFile').click();
+$('testFile').onchange=e=>{if(e.target.files[0])classify(e.target.files[0]);e.target.value=''};
+$('recTest').onclick=async e=>{try{classify(await record(e.target))}catch(x){$('terr').textContent='Microphone not available here. Use Upload instead.'}};
+const newKey=()=>'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+let ref=null,dbReady=false,tm=null,q=Promise.resolve();const stored=new Set();
+const dbs=t=>{$('dbstat').textContent=t};
+function touch(){if(!dbReady)return;dbs('Saving…');clearTimeout(tm);tm=setTimeout(()=>{q=q.then(persist).catch(()=>{})},800)}
+async function persist(){try{const keys=new Set();
+const gl=classes.map(c=>({name:c.name,keys:c.samples.map(s=>s.k)}));
+for(const c of classes)for(const s of c.samples){keys.add(s.k);if(!stored.has(s.k)){await ref.doc(s.k).set({name:s.name,dur:s.dur,n:s.segs.length,segs:s.segs.flatMap(r5)});stored.add(s.k)}}
+for(const k of [...stored])if(!keys.has(k)){await ref.doc(k).delete();stored.delete(k)}
+await ref.doc('genres').set({list:gl});dbs('All changes saved.')}
+catch(e){dbs(e&&e.code==='quota_exceeded'?'Saved storage is full. Remove some samples.':'Could not save to this page.')}}
+async function saveModel(){if(!ref||!model||!norm)return;try{await ref.doc('model').set({labels,mu:r5(norm.mu),sd:r5(norm.sd),weights:model.getWeights().map(w=>({shape:w.shape,data:r5(w.dataSync())}))})}catch(e){dbs('Could not save the trained model.')}}
+function restoreModel(mo){const m=buildModel(mo.labels.length);m.setWeights(mo.weights.map(w=>tf.tensor(w.data,w.shape)));if(model)model.dispose();model=m;norm={mu:Float32Array.from(mo.mu),sd:Float32Array.from(mo.sd)};labels=mo.labels;
+$('pickTest').disabled=false;$('recTest').disabled=false;$('bars').textContent='Saved model loaded. Upload or record audio to classify.';$('tstat').textContent='Loaded saved trained model.';$('pbar').style.width='100%'}
+addClass('Genre 1');addClass('Genre 2');
+(async()=>{try{
+const db=window.claude?await claude.use('db'):null,user=window.claude?await claude.use('user'):null;
+if(!db||!user){dbs('Automatic saving is not available in this view. Use Save project and Load project.');return}
+const id=await user.id();if(!id){dbs('Sign in to claude.ai to save automatically. Use Save project meanwhile.');return}
+ref=db.collection('data/users/'+id);
+const snap=await Promise.race([ref.get(),new Promise((_,rj)=>setTimeout(()=>rj({code:'timeout'}),10000))]);
+const m={};snap.docs.forEach(d=>m[d.id]=d.data());let had=false;
+if(m.genres&&Array.isArray(m.genres.list)&&m.genres.list.length){had=true;
+classes=m.genres.list.map(g=>({id:++uid,name:String(g.name),samples:g.keys.filter(k=>m[k]).map(k=>{const d=m[k],segs=[];for(let i=0;i<d.n;i++)segs.push(Float32Array.from(d.segs.slice(i*2*M,(i+1)*2*M)));stored.add(k);return{k,name:String(d.name),dur:+d.dur,segs}})}));render()}
+if(m.model){try{restoreModel(m.model)}catch(e){}}
+dbReady=true;dbs(had?'Loaded your saved genres and samples.':'Auto-save is on.');
+if(!had&&classes.some(c=>c.samples.length))touch()
+}catch(e){dbs('Automatic saving is not available here. Use Save project and Load project.')}})();
+(function(){const bg=document.createElement('div');bg.id='bg';bg.setAttribute('aria-hidden','true');document.body.prepend(bg);
+const S=['<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+'<path fill="currentColor" stroke="none" d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/>',
+'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+'<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>',
+'<path d="M5 20V10M10 20V4M15 20V13M20 20V7"/>',
+'<path d="M2 6h20v12H2zM7 6v12M12 6v12M17 6v12"/>'];
+const cols=6,rows=5;for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){const sz=36+Math.random()*60,el=document.createElementNS('http://www.w3.org/2000/svg','svg');
+el.setAttribute('viewBox','0 0 24 24');el.setAttribute('fill','none');el.setAttribute('stroke','currentColor');el.setAttribute('stroke-width','1.5');el.setAttribute('stroke-linecap','round');el.setAttribute('stroke-linejoin','round');
+el.innerHTML=S[Math.floor(Math.random()*S.length)];
+el.style.cssText='width:'+sz+'px;height:'+sz+'px;left:'+((c+Math.random()*0.8)/cols*100)+'%;top:'+((r+Math.random()*0.8)/rows*100)+'%;transform:rotate('+Math.round(Math.random()*80-40)+'deg)';bg.appendChild(el)}})();
+</script>
+</body>
+</html>
